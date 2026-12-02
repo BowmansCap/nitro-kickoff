@@ -71,3 +71,17 @@ export class Input {
     return o;
   }
 }
+
+// iPhone Safari ignores the page's "no zoom" setting: a quick double tap or a pinch zooms the whole page.
+// Stop those gestures here; taps on the game's own buttons still work because they listen for pointer events.
+{
+  const stop = (e) => e.preventDefault();
+  for (const t of ['gesturestart', 'gesturechange', 'gestureend', 'dblclick']) document.addEventListener(t, stop, { passive: false });
+  document.addEventListener('touchmove', (e) => { if (e.touches.length > 1 || e.scale && e.scale !== 1) e.preventDefault(); }, { passive: false });
+  let lastEnd = 0;
+  document.addEventListener('touchend', (e) => {
+    const now = Date.now(), typing = e.target && e.target.tagName === 'INPUT';
+    if (now - lastEnd < 350 && !typing) e.preventDefault();      // second tap of a double tap
+    lastEnd = now;
+  }, { passive: false });
+}
