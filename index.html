@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#05060f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Nitro Kickoff</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="scorebar">
+    <span id="s0" class="sc t0">0</span>
+    <span id="timer">3:00</span>
+    <span id="s1" class="sc t1">0</span>
+  </div>
+  <div id="btnPause" class="mini">II</div>
+  <div id="btnCam" class="mini">CAR CAM</div>
+  <div id="stickZone"></div>
+  <div id="stick"><div id="knob"></div></div>
+  <div id="btnBoost" class="pad"><b>BOOST</b></div>
+  <div id="btnJump" class="pad"><b>JUMP</b></div>
+  <div id="ballArrow"></div>
+</div>
+
+<div id="banner"></div>
+<div id="stats"></div>
+
+<div id="menu" class="overlay">
+  <h1>NITRO <span>KICKOFF</span></h1>
+  <p class="tag">1 v 1 rocket car football</p>
+  <div class="row" id="levels">
+    <div class="opt" data-l="easy">Easy</div>
+    <div class="opt" data-l="medium">Medium</div>
+    <div class="opt" data-l="hard">Hard</div>
+  </div>
+  <div class="big" id="btnPlay">PLAY</div>
+  <p class="help">Left thumb steers. Right thumb: BOOST and JUMP (tap JUMP again in the air to flip forward).<br>Drive over the gold pads to refill boost. Most goals in 3 minutes wins.</p>
+  <div class="row">
+    <div class="mini" id="btnGfx">GRAPHICS: SMOOTH 60</div>
+    <div class="mini" id="btnMute">SOUND ON</div>
+  </div>
+</div>
+
+<div id="pause" class="overlay hidden">
+  <h2>PAUSED</h2>
+  <div class="big" id="btnResume">RESUME</div>
+  <div class="opt" id="btnQuit">Quit to menu</div>
+</div>
+
+<div id="result" class="overlay hidden">
+  <h2 id="resTitle">YOU WIN!</h2>
+  <p id="resScore">3 - 1</p>
+  <div class="big" id="btnAgain">REMATCH</div>
+  <div class="opt" id="btnMenu">Menu</div>
+</div>
+
+<div id="rotate"><div>&#8635;</div>Turn your phone sideways to play</div>
+<div id="err" class="hidden"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
