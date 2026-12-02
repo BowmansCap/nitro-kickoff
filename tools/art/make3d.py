@@ -1,8 +1,8 @@
 """Turns one car picture into a textured 3D model (GLB) with TRELLIS. Run it with the TRELLIS package's own Python,
 from that package's code folder:
 
-    cd C:/Users/willi/trellis/code
-    venv/Scripts/python.exe C:/Users/willi/rocket-soccer/tools/art/make3d.py <picture.png> <out.glb> [--seed 1]
+    cd <trellis folder>/code
+    venv/Scripts/python.exe <this repo>/tools/art/make3d.py <picture.png> <out.glb> [--seed 1]
         [--simplify 0.97] [--tex 1024]
 
 --simplify is the share of triangles to throw away (0.97 keeps 3%). Models and packages are the ones the package

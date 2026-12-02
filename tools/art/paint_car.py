@@ -1,6 +1,6 @@
 """Paints car concept pictures with the FLUX.2 [klein] 9B model already on this PC (nothing is downloaded).
 
-    C:/Users/willi/flux-venv/Scripts/python.exe tools/art/paint_car.py [--seeds 11,22,33,44] [--name car]
+    <flux venv>/Scripts/python.exe tools/art/paint_car.py [--seeds 11,22,33,44] [--name car]
 
 Pictures go to art/concepts/<name>_<seed>.png. They are made for an image-to-3D model: one object, whole car in
 frame, three-quarter view, plain white background, flat even light.
