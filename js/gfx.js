@@ -481,7 +481,7 @@ export class Gfx {
         if (!m.isMesh) return;
         m.castShadow = true;
         const mat = m.material;
-        mat.metalness = 0.25; mat.roughness = 0.38; mat.envMapIntensity = 0.9;
+        mat.metalness = 0.15; mat.roughness = 0.4; mat.envMapIntensity = 0.8; mat.color.setScalar(1.7);
         if (mat.map) mat.map.anisotropy = maxA;
       });
       for (const ch of car.model.children) if (ch !== car.under && !car.flames.includes(ch)) ch.visible = false;
