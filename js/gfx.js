@@ -11,6 +11,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 // AI-made car bodies (FLUX picture -> TRELLIS 3D model). yaw turns the model so its nose points along +z.
 // A car without an entry here, or whose file fails to load, keeps the hand-built body.
 // wheels: where the model's wheels sit once it is scaled to car size (z along the car, r radius, x0 inner face).
+// Cut-out head pictures (assets/heads): fans in the stands and giant heads drifting round the sky.
+const HEADS = []; for (const who of ['dan', 'me']) for (let i = 1; i <= 6; i++) HEADS.push('assets/heads/' + who + i + '.png');
 const CAR_MODELS = [{ url: 'assets/car_teal.glb', yaw: 0, wheels: { z: [1.19, -1.19], r: 0.56, x0: 0.74 } }, null];
 import { A, CAR, PADS } from './sim.js';
 
@@ -340,6 +342,7 @@ export class Gfx {
     scene.add(sun);
 
     this.buildArena();
+    this.buildHeads();
     this.buildBall();
     this.cars = [buildCar(TEAM[0]), buildCar(TEAM[1])];
     this.cars.forEach((c) => scene.add(c.group));
@@ -472,6 +475,42 @@ export class Gfx {
     }
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
     scene.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xcfe0ff, size: 2.2, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.8 })));
+  }
+
+  buildHeads() {
+    this.fans = []; this.flyers = []; this.cheer = 0;
+    const loader = new THREE.TextureLoader();
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    HEADS.forEach((url, i) => loader.load(url, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      // Fans: four of each head spread round the stands, which slope up and away from the pitch.
+      for (let k = 0; k < 4; k++) {
+        const a = ((i * 4 + k) / (HEADS.length * 4)) * 6.283 + rnd(-0.05, 0.05) + (k * 2.4), t = rnd(0.16, 0.6), r = 58 + 34 * t - 2;
+        const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: 0xb8b8b8, transparent: true, depthWrite: false }));
+        const size = rnd(6.5, 9); s.scale.set(size, size, 1);
+        const f = { s, x: Math.cos(a) * r, y: 34 * t + 2, z: Math.sin(a) * r * 1.3, ph: rnd(0, 6.283), sp: rnd(2.2, 3.6) };
+        s.position.set(f.x, f.y, f.z); this.scene.add(s); this.fans.push(f);
+      }
+      // Flyer: one giant copy of each head circling in space above the stadium.
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: 0xd0d0d0, transparent: true, depthWrite: false, fog: false }));
+      const size = rnd(26, 40); s.scale.set(size, size, 1);
+      const f = { s, a: (i / HEADS.length) * 6.283 + rnd(-0.2, 0.2), r: rnd(120, 190), h: rnd(55, 120), w: rnd(0.05, 0.11) * (i % 2 ? 1 : -1), ph: rnd(0, 6.283), spin: rnd(-0.5, 0.5), size };
+      this.scene.add(s); this.flyers.push(f);
+    }, undefined, () => {}));
+  }
+
+  // Fans bob in their seats and jump when a goal goes in; the giant heads circle, tumble and swell on goals.
+  moveHeads(dt) {
+    if (this.cheer > 0) this.cheer = Math.max(0, this.cheer - dt);
+    const c = Math.min(1, this.cheer), t = this.time;
+    for (const f of this.fans) f.s.position.y = f.y + Math.sin(t * f.sp + f.ph) * 0.35 + Math.abs(Math.sin(t * 7 + f.ph)) * 3.2 * c;
+    for (const f of this.flyers) {
+      f.a += f.w * dt * (1 + c * 3);
+      f.s.position.set(Math.cos(f.a) * f.r, f.h + Math.sin(t * 0.4 + f.ph) * 12, Math.sin(f.a) * f.r * 1.2);
+      f.s.material.rotation = Math.sin(t * 0.3 + f.ph) * 0.5 + t * f.spin * 0.3 + c * t * 3 * Math.sign(f.w);
+      const k = f.size * (1 + 0.35 * c * Math.abs(Math.sin(t * 6 + f.ph)));
+      f.s.scale.set(k, k, 1);
+    }
   }
 
   buildBall() {
@@ -607,6 +646,7 @@ export class Gfx {
 
   // Expanding ring of light, used for the goal blast.
   shockwave(x, y, z, color) {
+    this.cheer = 4;
     this.wave.position.set(x, Math.max(y, 0.3), z); this.wave.rotation.x = -Math.PI / 2;
     this.wave.material.color.set(color); this.waveT = 0; this.wave.visible = true;
   }
@@ -662,6 +702,7 @@ export class Gfx {
 
   sync(w, dt) {
     this.time += dt;
+    this.moveHeads(dt);
     const b = w.ball;
     this.ball.visible = this.ballGlow.visible = this.ballMark.visible = !b.dead;
     if (!b.dead) {
