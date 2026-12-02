@@ -453,3 +453,17 @@ function arrow() {
 refreshMenu();
 window.__game = { S, world, gfx, input, startMatch, toMenu, net, NET };
 requestAnimationFrame(frame);
+
+// iPhone Safari can leave the page slid down or up (after the keyboard closes, a rotate, or its toolbar
+// moving), which shows a blank band and cuts the other edge off. Put it back whenever that happens.
+function fixView() {
+  const a = document.activeElement;
+  if (a && a.tagName === 'INPUT') return;                 // leave it alone while typing a room code
+  const vv = window.visualViewport;
+  if (scrollX || scrollY || (vv && (vv.offsetTop || vv.offsetLeft))) { scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; }
+  gfx.resize();
+}
+const fixSoon = () => { setTimeout(fixView, 60); setTimeout(fixView, 400); };
+for (const t of ['orientationchange', 'focusout', 'pageshow']) addEventListener(t, fixSoon);
+if (window.visualViewport) { visualViewport.addEventListener('resize', fixSoon); visualViewport.addEventListener('scroll', fixSoon); }
+setInterval(() => { const vv = window.visualViewport; if (scrollY || scrollX || (vv && vv.offsetTop)) fixView(); }, 500);

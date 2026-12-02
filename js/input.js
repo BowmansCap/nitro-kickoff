@@ -77,7 +77,7 @@ export class Input {
 {
   const stop = (e) => e.preventDefault();
   for (const t of ['gesturestart', 'gesturechange', 'gestureend', 'dblclick']) document.addEventListener(t, stop, { passive: false });
-  document.addEventListener('touchmove', (e) => { if (e.touches.length > 1 || e.scale && e.scale !== 1) e.preventDefault(); }, { passive: false });
+  document.addEventListener("touchmove", (e) => { if (!(e.target && e.target.tagName === "INPUT")) e.preventDefault(); }, { passive: false });   // no pinch, no page dragging
   let lastEnd = 0;
   document.addEventListener('touchend', (e) => {
     const now = Date.now(), typing = e.target && e.target.tagName === 'INPUT';

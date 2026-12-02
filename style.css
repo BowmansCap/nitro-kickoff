@@ -137,3 +137,6 @@ h2 { margin: 0; font-size: clamp(30px, 10vh, 56px); font-weight: 900; font-style
 /* No browser zooming or scrolling from taps anywhere in the game (the rule on body alone does not reach the buttons). */
 *, *::before, *::after { touch-action: none; -webkit-tap-highlight-color: transparent; }
 #roomIn { touch-action: manipulation; font-size: 22px; }
+
+/* Pin the page itself so iPhone Safari cannot slide it (after the keyboard closes or the toolbar moves). */
+html, body { position: fixed; inset: 0; width: 100%; height: 100%; }
