@@ -1,0 +1,6 @@
+<!doctype html>
+<meta charset="utf-8"><title>Two players, one screen (testing)</title>
+<style>body{margin:0;background:#000}iframe{display:block;width:844px;height:390px;border:0;margin-bottom:4px}</style>
+<iframe id="a" src="about:blank" allow="fullscreen"></iframe>
+<iframe id="b" src="about:blank" allow="fullscreen"></iframe>
+<script>for (const f of document.querySelectorAll("iframe")) f.src = "/index.html" + location.search;</script>

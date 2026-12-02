@@ -122,3 +122,14 @@ h2 { margin: 0; font-size: clamp(30px, 10vh, 56px); font-weight: 900; font-style
   width: 68px; height: 68px; right: calc(104px + env(safe-area-inset-right)); bottom: calc(104px + env(safe-area-inset-bottom));
   border-color: var(--t1); box-shadow: 0 0 16px rgba(255,61,139,.35); font-size: 11px;
 }
+
+.col { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.col.hidden { display: none; }
+.big.alt { background: linear-gradient(90deg, var(--t1), #ffc23d); }
+#roomCode { font-size: 54px; font-weight: 900; letter-spacing: 14px; padding-left: 14px; color: var(--t0); text-shadow: 0 0 22px rgba(25,227,194,.7); }
+#roomIn {
+  width: 130px; padding: 10px 8px; border-radius: 12px; border: 2px solid rgba(255,255,255,.35); background: rgba(8,10,24,.8);
+  color: #fff; font: inherit; font-size: 22px; font-weight: 800; letter-spacing: 6px; text-align: center; text-transform: uppercase; outline: none;
+}
+#roomIn:focus { border-color: var(--t0); }
+#onStatus { min-height: 1.5em; text-align: center; }

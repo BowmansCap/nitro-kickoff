@@ -46,7 +46,10 @@
     <div class="opt" data-l="medium">Medium</div>
     <div class="opt" data-l="hard">Hard</div>
   </div>
-  <div class="big" id="btnPlay">PLAY</div>
+  <div class="row">
+    <div class="big" id="btnPlay">PLAY</div>
+    <div class="big alt" id="btnOnline">ONLINE</div>
+  </div>
   <p class="help">Left thumb steers. Right thumb: BOOST and JUMP. In the air, JUMP again with the stick pushed to dodge that way.<br>To fly: jump, pull the stick back to lift the nose, and hold BOOST. Hold DRIFT to powerslide. Keep your speed up and you can drive up the ramps and along the walls. Gold pads refill boost. Most goals in 3 minutes wins.</p>
   <div class="row">
     <div class="mini" id="btnGfx">GRAPHICS: SMOOTH 60</div>
@@ -54,8 +57,26 @@
   </div>
 </div>
 
+<div id="online" class="overlay hidden">
+  <h2>PLAY ONLINE</h2>
+  <div id="onChoose" class="col">
+    <div class="big" id="btnHost">CREATE ROOM</div>
+    <div class="row">
+      <input id="roomIn" maxlength="4" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <div class="opt" id="btnJoin">JOIN</div>
+    </div>
+  </div>
+  <div id="onWait" class="col hidden">
+    <p class="tag">Room code</p>
+    <div id="roomCode">----</div>
+    <div class="opt" id="btnShare">Share link</div>
+  </div>
+  <p class="help" id="onStatus"></p>
+  <div class="opt" id="btnOnBack">Back</div>
+</div>
+
 <div id="pause" class="overlay hidden">
-  <h2>PAUSED</h2>
+  <h2 id="pauseTitle">PAUSED</h2>
   <div class="big" id="btnResume">RESUME</div>
   <div class="opt" id="btnQuit">Quit to menu</div>
 </div>
