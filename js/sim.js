@@ -1,7 +1,8 @@
 // Match physics. No drawing code in here, so it can also run outside a browser.
 // Axes: x across the pitch, y up, z along the pitch. Team 0 attacks +z, team 1 attacks -z.
 
-export const A = { W: 60, L: 90, H: 20, R: 10, GW: 16, GH: 6.5, GD: 6, BR: 1.5 };
+// F is the radius of the curved ramp that joins the floor to the walls.
+export const A = { W: 60, L: 90, H: 20, R: 10, GW: 16, GH: 6.5, GD: 6, BR: 1.5, F: 5 };
 export const CAR = {
   hx: 1.05, hy: 0.6, hz: 2.0, rad: 1.6, groundY: 0.8, airBoost: 46, capR: 1.1, capH: 1.0,
   maxSpeed: 28, boostSpeed: 42, accel: 34, brake: 70, boostAccel: 36,
@@ -13,7 +14,7 @@ const BALL_MAX = 75;
 export const PADS = [
   { x: -19, z: -33, big: true }, { x: 19, z: -33, big: true },
   { x: -19, z: 33, big: true }, { x: 19, z: 33, big: true },
-  { x: -25, z: 0 }, { x: 25, z: 0 }, { x: 0, z: -20 }, { x: 0, z: 20 },
+  { x: -22, z: 0 }, { x: 22, z: 0 }, { x: 0, z: -20 }, { x: 0, z: 20 },
   { x: -11, z: -9 }, { x: 11, z: -9 }, { x: -11, z: 9 }, { x: 11, z: 9 },
 ];
 
@@ -24,7 +25,8 @@ function mkCar(team) {
   return {
     team, x: 0, y: CAR.groundY, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0,
     onGround: true, boost: 50, boosting: false, canAirJump: false, jumpHeld: false,
-    flip: 0, flipX: 0, flipY: 1, pitch: 0, slide: 0, steerVis: 0, speedScale: 1,
+    flip: 0, flipX: 0, flipY: 1, pitch: 0, slide: 0,
+    fx: 0, fy: 0, fz: 1, ux: 0, uy: 1, uz: 0, attached: true, noStick: 0, steerVis: 0, speedScale: 1,
   };
 }
 
@@ -47,6 +49,7 @@ export function kickoff(w) {
     c.vx = c.vy = c.vz = 0; c.yaw = i === 0 ? 0 : Math.PI;
     c.onGround = true; c.boost = 50; c.boosting = false; c.canAirJump = false;
     c.flip = 0; c.jumpHeld = false; c.pitch = 0; c.slide = 0;
+    c.fx = 0; c.fy = 0; c.fz = i === 0 ? 1 : -1; c.ux = 0; c.uy = 1; c.uz = 0; c.attached = true; c.noStick = 0;
   });
   for (const p of w.pads) p.t = 0;
 }
@@ -109,6 +112,53 @@ function confine(o, r, e, ball) {
   return hit;
 }
 
+// ---- The inside surface of the arena: floor, curved ramps, walls ----
+// Gives the distance from a point to the nearest surface and the direction pointing away from it.
+// For cars the goal mouth is open floor leading into the goal box.
+function surface(x, y, z, o, forCar) {
+  const hw = A.W / 2, hl = A.L / 2, R = A.R, ax = Math.abs(x), az = Math.abs(z);
+  const sx = x < 0 ? -1 : 1, sz = z < 0 ? -1 : 1;
+  let d, nx, nz; const F = A.F;
+  if (forCar && ax < A.GW / 2 - 0.2 && y < A.GH && az > hl - A.F - 1.5) {
+    o.d = y; o.nx = 0; o.ny = 1; o.nz = 0; return o;     // goal mouth and goal box: plain floor (goalClamp keeps cars in)
+  } else {
+    const qx = ax - (hw - R), qz = az - (hl - R);
+    if (qx > 0 && qz > 0) { const l = Math.hypot(qx, qz) || 1e-6; d = R - l; nx = (-qx / l) * sx; nz = (-qz / l) * sz; }
+    else if (qx > qz) { d = R - qx; nx = -sx; nz = 0; }
+    else { d = R - qz; nx = 0; nz = -sz; }
+  }
+  if (d < F && y < F) {                 // on the curve between floor and wall
+    const a = F - d, b = F - y, l = Math.hypot(a, b) || 1e-6;
+    o.d = F - l; o.nx = (nx * a) / l; o.ny = b / l; o.nz = (nz * a) / l;
+  } else if (y < d) { o.d = y; o.nx = 0; o.ny = 1; o.nz = 0; }
+  else { o.d = d; o.nx = nx; o.ny = 0; o.nz = nz; }
+  return o;
+}
+const SF = {};
+
+// Inside the goal box a car is simply stopped by the back and side nets.
+function goalClamp(c) {
+  const hl = A.L / 2, az = Math.abs(c.z), ax = Math.abs(c.x);
+  if (az <= hl - 0.5 || ax >= A.GW / 2 || c.y >= A.GH) return;
+  const sz = c.z < 0 ? -1 : 1, sx = c.x < 0 ? -1 : 1;
+  if (az > hl + A.GD - 2.1) { c.z = sz * (hl + A.GD - 2.1); if (c.vz * sz > 0) c.vz = 0; }
+  if (az > hl && ax > A.GW / 2 - 1.3) { c.x = sx * (A.GW / 2 - 1.3); if (c.vx * sx > 0) c.vx = 0; }
+}
+
+// Put the car's nose into the plane of the surface it stands on. Returns false if the nose points straight
+// into (or out of) the surface, in which case a sensible direction is picked.
+function flatten(c) {
+  let k = c.fx * c.ux + c.fy * c.uy + c.fz * c.uz;
+  let fx = c.fx - c.ux * k, fy = c.fy - c.uy * k, fz = c.fz - c.uz * k, l = Math.hypot(fx, fy, fz);
+  if (l < 0.05) {
+    k = c.vx * c.ux + c.vy * c.uy + c.vz * c.uz;
+    fx = c.vx - c.ux * k; fy = c.vy - c.uy * k; fz = c.vz - c.uz * k; l = Math.hypot(fx, fy, fz);
+    if (l < 0.5) { fx = -c.ux * c.uy; fy = 1 - c.uy * c.uy; fz = -c.uz * c.uy; l = Math.hypot(fx, fy, fz); }   // up the wall
+    if (l < 0.05) { fx = 0; fy = 0; fz = 1; l = 1; }
+  }
+  c.fx = fx / l; c.fy = fy / l; c.fz = fz / l;
+}
+
 function stepCar(c, inp, dt, ev) {
   const steer = clamp(inp.steer || 0, -1, 1), thr = clamp(inp.throttle || 0, -1, 1), pin = clamp(inp.pitch || 0, -1, 1);
   const boosting = !!inp.boost && c.boost > 0;
@@ -116,37 +166,47 @@ function stepCar(c, inp, dt, ev) {
   if (boosting) c.boost = Math.max(0, c.boost - CAR.boostDrain * dt);
   c.steerVis += (steer - c.steerVis) * Math.min(1, dt * 10);
   if (c.flip > 0) c.flip = Math.max(0, c.flip - dt);
+  if (c.noStick > 0) c.noStick -= dt;
 
-  let fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
-  c.onGround = c.y <= CAR.groundY + 1e-3 && c.vy <= 0.01;
-  // Powerslide: 0 = full grip, 1 = sliding. Eases in fast and out a little slower.
-  const wantSlide = inp.slide && c.onGround ? 1 : 0;
+  // Thrown off the surface by a blast or a hard bump?
+  if (c.attached && c.vx * c.ux + c.vy * c.uy + c.vz * c.uz > 4) c.attached = false;
+  c.onGround = c.attached;
+  const wantSlide = inp.slide && c.attached ? 1 : 0;
   c.slide += (wantSlide - c.slide) * Math.min(1, dt * (wantSlide ? 14 : 5));
 
   if (inp.jump && !c.jumpHeld) {
-    if (c.onGround) {
-      c.vy = CAR.jumpV; c.onGround = false; c.canAirJump = true;
+    if (c.attached) {
+      // Jump straight off whatever surface the wheels are on (floor, ramp or wall).
+      c.vx += c.ux * CAR.jumpV; c.vy += c.uy * CAR.jumpV; c.vz += c.uz * CAR.jumpV;
+      c.attached = false; c.onGround = false; c.canAirJump = true; c.noStick = 0.15;
       ev.push({ t: 'jump', team: c.team });
     } else if (c.canAirJump) {
       c.canAirJump = false;
       const dx = inp.dodgeX || 0, dy = inp.dodgeY || 0, mag = Math.hypot(dx, dy);
       if (mag > 0.3) {
         // Dodge: a quick shove in the stick's direction, with a flip. Good for hard shots.
-        const nx = dx / mag, ny = dy / mag, rx = -fz, rz = fx;
+        const nx = dx / mag, ny = dy / mag, yaw = c.yaw, fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -fz, rz = fx;
         c.vx += (fx * ny + rx * nx) * 11; c.vz += (fz * ny + rz * nx) * 11;
         c.vy = Math.max(c.vy, 0) * 0.4 + 4;
-        c.flip = 0.45; c.flipX = nx; c.flipY = ny; c.pitch = 0;
+        c.flip = 0.45; c.flipX = nx; c.flipY = ny;
       } else {
-        c.vy = Math.max(c.vy, 0) * 0.5 + 11;   // stick centred: a second, higher jump
+        c.vx += c.ux * 5; c.vz += c.uz * 5; c.vy = Math.max(c.vy, 0) * 0.5 + 11 * Math.max(0.4, c.uy);   // second jump
       }
       ev.push({ t: 'jump', team: c.team, air: true });
     }
   }
   c.jumpHeld = !!inp.jump;
 
-  if (c.onGround) {
-    const rx = -fz, rz = fx;
-    let vf = c.vx * fx + c.vz * fz, vr = c.vx * rx + c.vz * rz;
+  if (c.attached) {
+    surface(c.x, c.y, c.z, SF, true);
+    c.ux = SF.nx; c.uy = SF.ny; c.uz = SF.nz;
+    flatten(c);
+    let fx = c.fx, fy = c.fy, fz = c.fz;
+    const ux = c.ux, uy = c.uy, uz = c.uz;
+    let rx = fy * uz - fz * uy, ry = fz * ux - fx * uz, rz = fx * uy - fy * ux;       // right = forward x up
+    let vf = c.vx * fx + c.vy * fy + c.vz * fz, vr = c.vx * rx + c.vy * ry + c.vz * rz;
+    // Gravity pulls along the slope: climbing a wall costs speed, and a car across a wall drifts down.
+    vf -= CAR.grav * fy * dt; vr -= CAR.grav * ry * dt * 0.6;
     const max = CAR.maxSpeed * c.speedScale;
     if (thr !== 0) {
       const opposing = (thr > 0) !== (vf > 0) && Math.abs(vf) > 0.5;
@@ -161,48 +221,85 @@ function stepCar(c, inp, dt, ev) {
     if (!boosting && vf > cap + 0.5) vf = Math.max(cap, vf - 22 * dt);
     const sl = c.slide;
     vr *= Math.exp(-lerp(9, 0.9, sl) * dt);
-    const sp = Math.abs(vf);
-    const tot = Math.hypot(vf, vr);
+    const sp = Math.abs(vf), tot = Math.hypot(vf, vr);
     const turn = lerp(lerp(3.1, 1.75, clamp(sp / CAR.boostSpeed, 0, 1)) * clamp(sp / 5, 0, 1), 4.0 * clamp(tot / 5, 0, 1), sl);
-    c.yaw -= steer * turn * dt * (vf >= 0 ? 1 : -1);
-    const ox = fx, oz = fz;
-    fx = Math.sin(c.yaw); fz = Math.cos(c.yaw);
+    const ang = steer * turn * dt * (vf >= 0 ? 1 : -1), ca = Math.cos(ang), sa = Math.sin(ang);
+    const ox = fx, oy = fy, oz = fz, orx = rx, ory = ry, orz = rz;
+    fx = ox * ca + orx * sa; fy = oy * ca + ory * sa; fz = oz * ca + orz * sa;         // steer: turn about "up"
+    rx = fy * uz - fz * uy; ry = fz * ux - fx * uz; rz = fx * uy - fy * ux;
     // With grip the car goes where the nose points; sliding, it keeps going the way it was.
-    const gx = fx * vf + -fz * vr, gz = fz * vf + fx * vr;
-    const kx = ox * vf + -oz * vr, kz = oz * vf + ox * vr;
-    c.vx = lerp(gx, kx, sl); c.vz = lerp(gz, kz, sl);
-    c.vy = 0; c.y = CAR.groundY;
-    c.pitch *= Math.exp(-16 * dt);            // wheels down: level out
+    c.vx = lerp(fx * vf + rx * vr, ox * vf + orx * vr, sl);
+    c.vy = lerp(fy * vf + ry * vr, oy * vf + ory * vr, sl);
+    c.vz = lerp(fz * vf + rz * vr, oz * vf + orz * vr, sl);
+    c.fx = fx; c.fy = fy; c.fz = fz;
+    c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
+
+    goalClamp(c);
+    surface(c.x, c.y, c.z, SF, true);
+    if (SF.d > CAR.groundY + 0.7) {
+      c.attached = false;                                   // drove off an edge
+    } else {
+      const k = CAR.groundY - SF.d;
+      c.x += SF.nx * k; c.y += SF.ny * k; c.z += SF.nz * k;  // stay glued to the surface
+      c.ux = SF.nx; c.uy = SF.ny; c.uz = SF.nz;
+      const vn = c.vx * SF.nx + c.vy * SF.ny + c.vz * SF.nz;
+      c.vx -= SF.nx * vn; c.vy -= SF.ny * vn; c.vz -= SF.nz * vn;
+      // Too slow to hold on to a steep wall: peel off and fall.
+      if (SF.ny < 0.35 && Math.hypot(c.vx, c.vy, c.vz) < 8) {
+        c.attached = false; c.noStick = 0.35; c.canAirJump = true;
+        c.vx += SF.nx * 3; c.vz += SF.nz * 3;
+      }
+    }
+    if (c.y > A.H - 1.3) { c.y = A.H - 1.3; if (c.vy > 0) c.vy = 0; }
   } else {
     // In the air the car is a little rocket: turn and pitch it, and boost pushes where the nose points.
     c.vy -= CAR.grav * dt;
-    c.yaw -= steer * 2.6 * dt;
-    if (c.flip <= 0) c.pitch = clamp(c.pitch + pin * 3.2 * dt, -1.3, 1.45);
-    if (boosting) {
-      const cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
-      c.vx += fx * cp * CAR.airBoost * dt; c.vz += fz * cp * CAR.airBoost * dt; c.vy += sp * CAR.airBoost * dt;
-    }
+    let fx = c.fx, fy = c.fy, fz = c.fz, ux = c.ux, uy = c.uy, uz = c.uz;
+    const rx = fy * uz - fz * uy, ry = fz * ux - fx * uz, rz = fx * uy - fy * ux;
+    const ya = steer * 2.6 * dt, pa = c.flip <= 0 ? pin * 3.2 * dt : 0;
+    fx += rx * ya + ux * pa; fy += ry * ya + uy * pa; fz += rz * ya + uz * pa;
+    ux -= c.fx * pa; uy -= c.fy * pa; uz -= c.fz * pa;
+    let l = Math.hypot(fx, fy, fz); fx /= l; fy /= l; fz /= l;
+    // Roll gently back to wheels-down, so leaving a wall never leaves the car on its side for long.
+    let tx = -fx * fy, ty = 1 - fy * fy, tz = -fz * fy; const tl = Math.hypot(tx, ty, tz);
+    if (tl > 0.25) { const k = 1 - Math.exp(-4 * dt); ux += (tx / tl - ux) * k; uy += (ty / tl - uy) * k; uz += (tz / tl - uz) * k; }
+    let kk = ux * fx + uy * fy + uz * fz; ux -= fx * kk; uy -= fy * kk; uz -= fz * kk;
+    l = Math.hypot(ux, uy, uz);
+    if (l < 1e-3) { ux = 0; uy = 1; uz = 0; kk = fy; ux -= fx * kk; uy -= fy * kk; uz -= fz * kk; l = Math.hypot(ux, uy, uz) || 1; }
+    ux /= l; uy /= l; uz /= l;
+    c.fx = fx; c.fy = fy; c.fz = fz; c.ux = ux; c.uy = uy; c.uz = uz;
+    if (boosting) { c.vx += fx * CAR.airBoost * dt; c.vy += fy * CAR.airBoost * dt; c.vz += fz * CAR.airBoost * dt; }
     const hs = Math.hypot(c.vx, c.vz);
     if (hs > CAR.boostSpeed) { c.vx *= CAR.boostSpeed / hs; c.vz *= CAR.boostSpeed / hs; }
     if (c.vy > 34) c.vy = 34;
-  }
+    c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
+    if (c.y > A.H - 1) { c.y = A.H - 1; if (c.vy > 0) c.vy = 0; }
+    if (Math.abs(c.z) > A.L / 2 && c.y > A.GH - 0.9) { c.y = A.GH - 0.9; if (c.vy > 0) c.vy = 0; }   // goal roof
 
-  c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
-  if (c.y <= CAR.groundY) {
-    c.y = CAR.groundY;
-    if (c.vy < 0) { if (c.vy < -14) ev.push({ t: 'land', p: -c.vy, x: c.x, y: 0.2, z: c.z }); c.vy = 0; }
+    goalClamp(c);
+    surface(c.x, c.y, c.z, SF, true);
+    if (SF.d < CAR.groundY + 0.02) {
+      const k = CAR.groundY - SF.d;
+      c.x += SF.nx * k; c.y += SF.ny * k; c.z += SF.nz * k;
+      const vn = c.vx * SF.nx + c.vy * SF.ny + c.vz * SF.nz;
+      if (vn < 0) { c.vx -= SF.nx * vn; c.vy -= SF.ny * vn; c.vz -= SF.nz * vn; }
+      if (c.noStick <= 0 && vn < 1) {
+        // Touch down wheels-first on whatever was hit: floor, ramp or wall.
+        if (vn < -14) ev.push({ t: 'land', p: -vn, x: c.x - SF.nx * 0.6, y: c.y - SF.ny * 0.6, z: c.z - SF.nz * 0.6 });
+        c.attached = true; c.ux = SF.nx; c.uy = SF.ny; c.uz = SF.nz;
+        flatten(c);
+      }
+    }
   }
-  if (c.y > A.H - 1) { c.y = A.H - 1; if (c.vy > 0) c.vy = 0; }
-  const hit = confine(c, CAR.rad, 0.15, false);
-  if (hit > 12) ev.push({ t: 'wall', p: hit, x: c.x, y: c.y, z: c.z });
+  // Heading and nose angle, for the camera and the computer driver.
+  if (Math.hypot(c.fx, c.fz) > 0.1) c.yaw = Math.atan2(c.fx, c.fz);
+  c.pitch = Math.asin(clamp(c.fy, -1, 1));
 }
 
 // The car's own axes in world space: right, up, forward (yaw then pitch; nose up is positive pitch).
 function axes(c, o) {
-  const sy = Math.sin(c.yaw), cy = Math.cos(c.yaw), sp = Math.sin(c.pitch), cp = Math.cos(c.pitch);
-  o.rx = -cy; o.ry = 0; o.rz = sy;
-  o.fx = sy * cp; o.fy = sp; o.fz = cy * cp;
-  o.ux = -sy * sp; o.uy = cp; o.uz = -cy * sp;
+  o.fx = c.fx; o.fy = c.fy; o.fz = c.fz; o.ux = c.ux; o.uy = c.uy; o.uz = c.uz;
+  o.rx = c.fy * c.uz - c.fz * c.uy; o.ry = c.fz * c.ux - c.fx * c.uz; o.rz = c.fx * c.uy - c.fy * c.ux;
   return o;
 }
 const AX = {}, AX2 = {};
@@ -254,7 +351,23 @@ function stepBall(b, dt, ev) {
     b.vx *= roll; b.vz *= roll;
   }
   if (b.y > A.H - r) { b.y = A.H - r; if (b.vy > 0) b.vy *= -0.6; }
-  const hit = confine(b, r, 0.72, true);
+  // Near or inside a goal the end wall has a hole with posts; everywhere else the ball meets the
+  // same floor, ramps and walls as the cars, so it rolls up the curve instead of stopping dead.
+  let hit = 0;
+  const hl = A.L / 2, az = Math.abs(b.z);
+  if (az > hl || (az > hl - A.F - r && Math.abs(b.x) < A.GW / 2 && b.y < A.GH)) hit = confine(b, r, 0.72, true);
+  else {
+    surface(b.x, b.y, b.z, SF, false);
+    if (SF.d < r) {
+      const k = r - SF.d; b.x += SF.nx * k; b.y += SF.ny * k; b.z += SF.nz * k;
+      const vn = b.vx * SF.nx + b.vy * SF.ny + b.vz * SF.nz;
+      if (vn < 0) {
+        const e = SF.ny > 0.7 ? 0.62 : 0.72;
+        const j = vn < -1.4 ? (1 + e) * vn : vn;            // soft contact: just roll along the curve
+        b.vx -= j * SF.nx; b.vy -= j * SF.ny; b.vz -= j * SF.nz; if (SF.ny < 0.9) hit = -vn;
+      }
+    }
+  }
   if (hit > 6) ev.push({ t: 'bounce', p: hit, x: b.x, y: b.y, z: b.z });
   const s = Math.hypot(b.vx, b.vy, b.vz);
   if (s > BALL_MAX) { const k = BALL_MAX / s; b.vx *= k; b.vy *= k; b.vz *= k; }
@@ -273,7 +386,7 @@ function ballCar(b, c, ev) {
   if (d >= A.BR) return;
   if (d < 1e-4) { nx = 0; ny = 1; nz = 0; } else { nx /= d; ny /= d; nz /= d; }
   let wx = nx * a.rx + ny * a.ux + nz * a.fx, wy = nx * a.ry + ny * a.uy + nz * a.fy, wz = nx * a.rz + ny * a.uz + nz * a.fz;
-  if (wy < 0.5 && c.onGround) { // a touch of lift so ground hits pop the ball up a little
+  if (wy < 0.5 && c.onGround && c.uy > 0.9) { // a touch of lift so ground hits pop the ball up a little
     wy += 0.14;
     const k = 1 / Math.hypot(wx, wy, wz); wx *= k; wy *= k; wz *= k;
   }

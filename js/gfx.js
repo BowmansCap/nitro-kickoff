@@ -71,21 +71,46 @@ function drawPitch(g, w, h, linesOnly) {
   g.restore();
 }
 
-function perimeter(n) {
-  // Points going round the rounded-rectangle walls, as [x, z].
-  const cx = HW - A.R, cz = HL - A.R, pts = [];
+// Points going round the walls as [x, z], pulled in from the wall by "inset".
+function perimeter(n, inset) {
+  const cx = HW - A.R, cz = HL - A.R, pts = [], rad = A.R - (inset || 0);
   const corners = [[cx, cz, 0], [-cx, cz, Math.PI / 2], [-cx, -cz, Math.PI], [cx, -cz, Math.PI * 1.5]];
   for (const [ox, oz, a0] of corners) {
     for (let i = 0; i <= n; i++) {
       const a = a0 + (i / n) * Math.PI / 2;
-      pts.push([ox + Math.cos(a) * A.R, oz + Math.sin(a) * A.R]);
+      pts.push([ox + Math.cos(a) * rad, oz + Math.sin(a) * rad]);
     }
   }
   return pts;
 }
+// The wall's side profile from the floor up: [inset from the wall, height] along the curved ramp, then straight up.
+function wallProfile(top) {
+  const p = [], N = 8;
+  for (let i = 0; i <= N; i++) { const a = (i / N) * Math.PI / 2; p.push([A.F * (1 - Math.sin(a)), A.F * (1 - Math.cos(a))]); }
+  if (top) p.push([0, A.H]);
+  return p;
+}
 
 class WallBuilder {
   constructor() { this.pos = []; this.uv = []; this.col = []; this.idx = []; }
+  // A sheet through several rows of points; rows[k] is a list of [x, y, z] the same length.
+  sheet(rows) {
+    const base = this.pos.length / 3, n = rows[0].length;
+    const c0 = new THREE.Color(TEAM[0]), c1 = new THREE.Color(TEAM[1]), wh = new THREE.Color(0x66aaff), c = new THREE.Color();
+    let v = 0;
+    for (let k = 0; k < rows.length; k++) {
+      if (k) v += Math.hypot(rows[k][0][0] - rows[k - 1][0][0], rows[k][0][1] - rows[k - 1][0][1], rows[k][0][2] - rows[k - 1][0][2]);
+      let u = 0;
+      for (let i = 0; i < n; i++) {
+        const [x, y, z] = rows[k][i];
+        if (i) u += Math.hypot(rows[0][i][0] - rows[0][i - 1][0], rows[0][i][2] - rows[0][i - 1][2]);
+        const t = z / HL;
+        c.copy(wh).lerp(t < 0 ? c0 : c1, Math.min(1, Math.abs(t) * 1.1));
+        this.pos.push(x, y, z); this.uv.push(u / 4, v / 4); this.col.push(c.r, c.g, c.b);
+        if (k && i) { const a = base + (k - 1) * n + i - 1, b = a + n; this.idx.push(a, b, a + 1, a + 1, b, b + 1); }
+      }
+    }
+  }
   strip(pts, y0, y1) {
     let u = 0; const base = this.pos.length / 3;
     const c0 = new THREE.Color(TEAM[0]), c1 = new THREE.Color(TEAM[1]), wh = new THREE.Color(0x66aaff), c = new THREE.Color();
@@ -302,7 +327,8 @@ export class Gfx {
 
     this.cam = new THREE.PerspectiveCamera(68, 2, 0.3, 900);
     this.camYaw = 0; this.camPos = new THREE.Vector3(0, 30, -70); this.camLook = new THREE.Vector3();
-    this._v = new THREE.Vector3(); this._axis = new THREE.Vector3();
+    this._v = new THREE.Vector3(); this._axis = new THREE.Vector3(); this._m4 = new THREE.Matrix4();
+    this.camDir = new THREE.Vector3(0, 0, 1); this.camUp = new THREE.Vector3(0, 1, 0);
 
     scene.add(new THREE.HemisphereLight(0x9fc8ff, 0x10202a, 0.8));
     const sun = this.sun = new THREE.DirectionalLight(0xffffff, 2.3);
@@ -345,24 +371,33 @@ export class Gfx {
       g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
     }, true);
     grid.anisotropy = aniso;
-    const wb = new WallBuilder();
+    // Walls with a curved ramp at the bottom. Each stretch of wall is described by a function that gives
+    // its line of points when pulled in from the wall by "inset".
     const cx = HW - A.R, cz = HL - A.R, per = perimeter(10);
-    for (let q = 0; q < 4; q++) wb.strip(per.slice(q * 11, q * 11 + 11), 0, A.H);
-    wb.strip([[HW, -cz], [HW, cz]], 0, A.H); wb.strip([[-HW, -cz], [-HW, cz]], 0, A.H);
+    const stretches = [];
+    for (let q = 0; q < 4; q++) stretches.push((t) => perimeter(10, t).slice(q * 11, q * 11 + 11));
+    for (const sx of [-1, 1]) stretches.push((t) => [[sx * (HW - t), -cz], [sx * (HW - t), 0], [sx * (HW - t), cz]]);
     for (const sz of [-1, 1]) {
-      wb.strip([[-cx, sz * HL], [-A.GW / 2, sz * HL]], 0, A.H);
-      wb.strip([[A.GW / 2, sz * HL], [cx, sz * HL]], 0, A.H);
-      wb.strip([[-A.GW / 2, sz * HL], [A.GW / 2, sz * HL]], A.GH, A.H);
+      stretches.push((t) => [[-cx, sz * (HL - t)], [-A.GW / 2, sz * (HL - t)]]);
+      stretches.push((t) => [[A.GW / 2, sz * (HL - t)], [cx, sz * (HL - t)]]);
     }
+    const wb = new WallBuilder(), rb = new WallBuilder();
+    for (const fn of stretches) {
+      wb.sheet(wallProfile(true).map(([t, y]) => fn(t).map(([x, z]) => [x, y, z])));
+      rb.sheet(wallProfile(false).map(([t, y]) => fn(t).map(([x, z]) => [x, y - 0.03, z])));
+    }
+    for (const sz of [-1, 1]) wb.strip([[-A.GW / 2, sz * HL], [A.GW / 2, sz * HL]], A.GH, A.H);
     const walls = new THREE.Mesh(wb.build(), this.wallMat = new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 }, uHit: { value: this.hit }, uBall: { value: new THREE.Vector3() } },
       vertexShader: WALL_VS, fragmentShader: WALL_FS, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false }));
     scene.add(walls);
+    // The ramp itself is solid, so it reads as something to drive on.
+    const rgeo = rb.build(); rgeo.computeVertexNormals();
+    const ramp = new THREE.Mesh(rgeo, new THREE.MeshStandardMaterial({ color: 0x0b3a44, roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide, envMapIntensity: 0.25 }));
+    ramp.receiveShadow = true; scene.add(ramp);
 
     const loop = new THREE.CatmullRomCurve3(per.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'catmullrom', 0.01);
-    for (const [y, rad, col] of [[A.H, 0.16, 0x9fd8ff], [0.12, 0.1, 0xdfffff]]) {
-      const rail = new THREE.Mesh(new THREE.TubeGeometry(loop, 200, rad, 6, true), new THREE.MeshBasicMaterial({ color: col }));
-      rail.position.y = y; scene.add(rail);
-    }
+    const rail = new THREE.Mesh(new THREE.TubeGeometry(loop, 200, 0.16, 6, true), new THREE.MeshBasicMaterial({ color: 0x9fd8ff }));
+    rail.position.y = A.H; scene.add(rail);
 
     // Goals.
     const net = canvasTex(64, 64, (g, w, h) => {
@@ -585,9 +620,17 @@ export class Gfx {
     }
     w.cars.forEach((c, i) => {
       const m = this.cars[i];
-      m.group.position.set(c.x, c.y, c.z); m.group.rotation.set(-(c.pitch || 0), c.yaw, 0, 'YXZ');
-      const sp = Math.hypot(c.vx, c.vz), fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
-      const vf = c.vx * fx + c.vz * fz;
+      m.group.position.set(c.x, c.y, c.z);
+      // Orientation straight from the car's forward and up directions, so it sits right on ramps and walls.
+      let fx = c.fx, fy = c.fy, fz = c.fz, ux = c.ux, uy = c.uy, uz = c.uz;
+      let l = Math.hypot(fx, fy, fz) || 1; fx /= l; fy /= l; fz /= l;
+      const kk = ux * fx + uy * fy + uz * fz; ux -= fx * kk; uy -= fy * kk; uz -= fz * kk;
+      l = Math.hypot(ux, uy, uz) || 1; ux /= l; uy /= l; uz /= l;
+      const rx = fy * uz - fz * uy, ry = fz * ux - fx * uz, rz = fx * uy - fy * ux;      // right
+      this._m4.set(-rx, ux, fx, 0, -ry, uy, fy, 0, -rz, uz, fz, 0, 0, 0, 0, 1);
+      m.group.quaternion.setFromRotationMatrix(this._m4);
+      const sp = Math.hypot(c.vx, c.vy, c.vz);
+      const vf = c.vx * fx + c.vy * fy + c.vz * fz;
       const fp = c.flip > 0 ? (1 - c.flip / 0.45) * Math.PI * 2 : 0;
       m.roll += (c.steerVis * Math.min(1, sp / 20) * 0.12 - m.roll) * Math.min(1, dt * 8);
       m.tilt.rotation.set(fp * (c.flipY === undefined ? 1 : c.flipY) + (c.onGround && c.boosting ? -0.05 : 0), 0, m.roll - fp * (c.flipX || 0));
@@ -596,11 +639,11 @@ export class Gfx {
         if (k < 2) m.wheels[k].rotation.y = -c.steerVis * 0.4;
       }
       m.under.material.opacity = c.onGround ? 0.45 : 0.15;
-      const side = Math.abs(c.vx * -fz + c.vz * fx);
+      const side = Math.abs(c.vx * rx + c.vy * ry + c.vz * rz);
       if (c.onGround && (c.slide || 0) > 0.3 && side > 5) {
         for (const sx of [-0.95, 0.95]) {
-          const px = c.x - fx * 1.2 + -fz * sx, pz = c.z - fz * 1.2 + fx * sx, gcol = 0.16 + Math.random() * 0.1;
-          this.fx.emit(px, 0.25, pz, c.vx * 0.15 + (Math.random() - 0.5) * 2, 1 + Math.random() * 2, c.vz * 0.15 + (Math.random() - 0.5) * 2,
+          const px = c.x - fx * 1.2 + rx * sx - ux * 0.55, pz = c.z - fz * 1.2 + rz * sx - uz * 0.55, gcol = 0.16 + Math.random() * 0.1;
+          this.fx.emit(px, c.y - fy * 1.2 + ry * sx - uy * 0.55, pz, c.vx * 0.15 + (Math.random() - 0.5) * 2, 1 + Math.random() * 2, c.vz * 0.15 + (Math.random() - 0.5) * 2,
             0.55, 2.0, gcol, gcol, gcol * 1.15, -3);
         }
       }
@@ -611,9 +654,8 @@ export class Gfx {
       if (c.boosting) {
         const col = i === 0 ? [0.3, 1, 0.9] : [1, 0.35, 0.6];
         for (const sx of [-0.5, 0.5]) {
-          const cp = Math.cos(c.pitch || 0), spi = Math.sin(c.pitch || 0);
-          const px = c.x - fx * cp * 2.4 + -fz * sx, pz = c.z - fz * cp * 2.4 + fx * sx;
-          this.fx.emit(px, c.y - 0.1 - spi * 2.4, pz, c.vx * 0.3 - fx * 6 + (Math.random() - 0.5) * 3, Math.random() * 2, c.vz * 0.3 - fz * 6 + (Math.random() - 0.5) * 3,
+          const px = c.x - fx * 2.4 + rx * sx, pz = c.z - fz * 2.4 + rz * sx;
+          this.fx.emit(px, c.y - fy * 2.4 + ry * sx - uy * 0.1, pz, c.vx * 0.3 - fx * 6 + (Math.random() - 0.5) * 3, c.vy * 0.3 - fy * 6 + Math.random() * 2, c.vz * 0.3 - fz * 6 + (Math.random() - 0.5) * 3,
             0.3, 0.8, col[0] * 0.55, col[1] * 0.55, col[2] * 0.55, 0);
         }
       }
@@ -651,15 +693,28 @@ export class Gfx {
       fovT = Math.max(24, Math.min(58, 1500 / (dd * dd) + 26));   // zoom in on far action
     } else {
       const ballMode = mode === 'ball' && !ball.dead;
-      const yawT = ballMode ? Math.atan2(ball.x - car.x, ball.z - car.z) : car.yaw;
-      this.camYaw += wrap(yawT - this.camYaw) * (1 - Math.exp(-(ballMode ? 5 : 6.5) * dt));
-      const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw);
-      px = car.x - fx * 9.5; pz = car.z - fz * 9.5; py = car.y + 3.9;
+      // The camera sits behind the car along a smoothed direction. In car cam that is where the nose points
+      // (tilting with ramps and walls); in ball cam it is the line from the car to the ball, kept level.
+      const d = this._v;
+      if (ballMode) { d.set(ball.x - car.x, 0, ball.z - car.z); if (d.lengthSq() < 0.01) d.set(0, 0, 1); d.normalize(); this._axis.set(0, 1, 0); }
+      else {
+        d.set(car.fx, car.fy * 0.75, car.fz).normalize();
+        // "Up" for the camera leans part-way with the car, so a wall looks like a wall but you keep your bearings.
+        this._axis.set(car.ux * 0.6, car.uy * 0.6 + 0.4, car.uz * 0.6).normalize();
+      }
+      const kd = 1 - Math.exp(-(ballMode ? 5 : 6.5) * dt);
+      this.camDir.lerp(d, kd).normalize(); this.camUp.lerp(this._axis, 1 - Math.exp(-5 * dt)).normalize();
+      const cd = this.camDir, cu = this.camUp;
+      px = car.x - cd.x * 9.5 + cu.x * 3.9; py = car.y - cd.y * 9.5 + cu.y * 3.9; pz = car.z - cd.z * 9.5 + cu.z * 3.9;
       if (ballMode) {
         lx = car.x * 0.5 + ball.x * 0.5; lz = car.z * 0.5 + ball.z * 0.5; ly = car.y * 0.5 + ball.y * 0.5 + 1.2;
-      } else { lx = car.x + fx * 9; lz = car.z + fz * 9; ly = car.y + 1.4 + Math.sin(car.pitch || 0) * 7; }
+      } else { lx = car.x + cd.x * 9 + cu.x * 1.4; ly = car.y + cd.y * 9 + cu.y * 1.4; lz = car.z + cd.z * 9 + cu.z * 1.4; }
+      // Keep the camera inside the arena; when a wall squeezes it towards the car, lift it up and over instead.
+      const wx = px, wz = pz, lim = Math.abs(car.x) < A.GW / 2 ? HL + A.GD - 0.8 : HL - 0.8;
       px = Math.max(-HW + 0.8, Math.min(HW - 0.8, px));
-      pz = Math.max(-HL - A.GD + 0.8, Math.min(HL + A.GD - 0.8, pz));
+      pz = Math.max(-lim, Math.min(lim, pz));
+      py += Math.hypot(wx - px, wz - pz) * 0.55;
+      py = Math.max(1.2, Math.min(A.H + 6, py));
       fovT = this.baseFov + Math.min(14, Math.max(0, Math.hypot(car.vx, car.vz) - 26) * 0.9);
     }
     const k = mode === 'orbit' ? 1 - Math.exp(-2 * dt) : mode === 'replay' ? 1 - Math.exp(-7 * dt) : 1 - Math.exp(-14 * dt);
@@ -670,10 +725,11 @@ export class Gfx {
       cam.position.x += (Math.random() - 0.5) * this.shake; cam.position.y += (Math.random() - 0.5) * this.shake;
     }
     if (Math.abs(cam.fov - fovT) > 0.05) { cam.fov += (fovT - cam.fov) * Math.min(1, dt * 4); cam.updateProjectionMatrix(); }
+    if (mode === 'car' || mode === 'ball') cam.up.copy(this.camUp); else cam.up.set(0, 1, 0);
     cam.lookAt(this.camLook);
   }
 
-  snapCamera(car) { this.camYaw = car.yaw; }
+  snapCamera(car) { this.camDir.set(car.fx, car.fy, car.fz); this.camUp.set(0, 1, 0); }
 
   // Screen position of a world point, for the off-screen ball arrow.
   project(x, y, z) {

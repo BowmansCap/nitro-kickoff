@@ -27,7 +27,7 @@ const S = {
 // ---------- replay recorder: the last few seconds of play, 60 pictures a second ----------
 const REC_MAX = 60 * 7, rec = [];
 let recTick = 0, post = 0;
-const snapCar = (c) => ({ x: c.x, y: c.y, z: c.z, vx: c.vx, vy: c.vy, vz: c.vz, yaw: c.yaw, pitch: c.pitch, flip: c.flip,
+const snapCar = (c) => ({ fx: c.fx, fy: c.fy, fz: c.fz, ux: c.ux, uy: c.uy, uz: c.uz, x: c.x, y: c.y, z: c.z, vx: c.vx, vy: c.vy, vz: c.vz, yaw: c.yaw, pitch: c.pitch, flip: c.flip,
   flipX: c.flipX, flipY: c.flipY, slide: c.slide, boosting: c.boosting, steerVis: c.steerVis, onGround: c.onGround, team: c.team });
 function record() {
   if (++recTick % 2) return;
@@ -50,6 +50,8 @@ function setView(i) {
     Object.assign(v, a);
     v.x = mix(a.x, b.x, t); v.y = mix(a.y, b.y, t); v.z = mix(a.z, b.z, t);
     v.yaw = mixAngle(a.yaw, b.yaw, t); v.pitch = mix(a.pitch, b.pitch, t);
+    v.fx = mix(a.fx, b.fx, t); v.fy = mix(a.fy, b.fy, t); v.fz = mix(a.fz, b.fz, t);
+    v.ux = mix(a.ux, b.ux, t); v.uy = mix(a.uy, b.uy, t); v.uz = mix(a.uz, b.uz, t);
     if (a.flip > 0 && b.flip > 0) v.flip = mix(a.flip, b.flip, t);
   }
 }

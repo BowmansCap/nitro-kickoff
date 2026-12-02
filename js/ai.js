@@ -53,7 +53,13 @@ export function aiThink(ai, me, ball, dt) {
   }
 
   const tdx = ai.tx - me.x, tdz = ai.tz - me.z, td = Math.hypot(tdx, tdz);
-  const err = wrap(Math.atan2(tdx, tdz) - me.yaw);
+  // Angle between the nose and the target, measured in the plane of whatever surface the car is on
+  // (so it also steers sensibly on a ramp or a wall).
+  let dx3 = tdx, dy3 = -me.y + 0.8, dz3 = tdz;
+  const kn = dx3 * me.ux + dy3 * me.uy + dz3 * me.uz;
+  dx3 -= me.ux * kn; dy3 -= me.uy * kn; dz3 -= me.uz * kn;
+  const cxr = me.fy * dz3 - me.fz * dy3, cyr = me.fz * dx3 - me.fx * dz3, czr = me.fx * dy3 - me.fy * dx3;
+  const err = Math.atan2(cxr * me.ux + cyr * me.uy + czr * me.uz, me.fx * dx3 + me.fy * dy3 + me.fz * dz3);
   out.steer = clamp(-err * 3, -1, 1);
   const ae = Math.abs(err);
   out.throttle = ae > 0.5 && td < 16 ? (ae > 1.1 ? 0.28 : 0.45) : ae > 1.3 ? 0.6 : 1;
