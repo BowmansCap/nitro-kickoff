@@ -60,6 +60,7 @@ export function aiThink(ai, me, ball, dt) {
   out.boost = lvl.boost && ae < 0.2 && td > 10 && me.boost > 5;
   out.jump = lvl.jump && me.onGround && dist < 6 && ball.y > 3 && ball.y < 7.5 && ae < 0.5;
 
+  out.slide = !!lvl.aerial && me.onGround && ae > 1.25 && Math.hypot(me.vx, me.vz) > 15;   // whip round with a slide
   // In the air: point the nose at a high ball and boost to it; otherwise level out for landing.
   out.pitch = 0;
   if (!me.onGround) {

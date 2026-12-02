@@ -117,3 +117,8 @@ h2 { margin: 0; font-size: clamp(30px, 10vh, 56px); font-weight: 900; font-style
 #replayTag b { font-size: 22px; color: #ff4455; text-shadow: 0 0 14px #ff4455; animation: blink 1s steps(2) infinite; }
 #replayTag span { display: block; font-size: 10px; opacity: .7; margin-top: 2px; font-style: normal; }
 @keyframes blink { 50% { opacity: .35; } }
+
+#btnSlide {
+  width: 68px; height: 68px; right: calc(104px + env(safe-area-inset-right)); bottom: calc(104px + env(safe-area-inset-bottom));
+  border-color: var(--t1); box-shadow: 0 0 16px rgba(255,61,139,.35); font-size: 11px;
+}

@@ -596,6 +596,14 @@ export class Gfx {
         if (k < 2) m.wheels[k].rotation.y = -c.steerVis * 0.4;
       }
       m.under.material.opacity = c.onGround ? 0.45 : 0.15;
+      const side = Math.abs(c.vx * -fz + c.vz * fx);
+      if (c.onGround && (c.slide || 0) > 0.3 && side > 5) {
+        for (const sx of [-0.95, 0.95]) {
+          const px = c.x - fx * 1.2 + -fz * sx, pz = c.z - fz * 1.2 + fx * sx, gcol = 0.16 + Math.random() * 0.1;
+          this.fx.emit(px, 0.25, pz, c.vx * 0.15 + (Math.random() - 0.5) * 2, 1 + Math.random() * 2, c.vz * 0.15 + (Math.random() - 0.5) * 2,
+            0.55, 2.0, gcol, gcol, gcol * 1.15, -3);
+        }
+      }
       for (const f of m.flames) {
         f.visible = c.boosting;
         if (c.boosting) f.scale.set(1 + Math.random() * 0.3, 1 + Math.random() * 0.3, 0.8 + Math.random() * 0.6);

@@ -21,6 +21,11 @@ export class Sfx {
     const bs = c.createBufferSource(); bs.buffer = n; bs.loop = true;
     const bf = c.createBiquadFilter(); bf.type = 'bandpass'; bf.frequency.value = 900; bf.Q.value = 0.6;
     bs.connect(bf); bf.connect(this.bGain); this.bGain.connect(this.master); bs.start();
+    // tyre skid: looping noise through a narrow high band
+    this.kGain = c.createGain(); this.kGain.gain.value = 0;
+    const ks = c.createBufferSource(); ks.buffer = n; ks.loop = true;
+    const kf = c.createBiquadFilter(); kf.type = 'bandpass'; kf.frequency.value = 2300; kf.Q.value = 3;
+    ks.connect(kf); kf.connect(this.kGain); this.kGain.connect(this.master); ks.start();
   }
 
   setMuted(m) {
@@ -28,9 +33,10 @@ export class Sfx {
     if (this.master) this.master.gain.value = m ? 0 : 0.6;
   }
 
-  drive(speed, boosting, active) {
+  drive(speed, boosting, active, skid) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
+    this.kGain.gain.setTargetAtTime(active ? Math.min(0.16, (skid || 0) * 0.012) : 0, t, 0.04);
     const f = 55 + speed * 3.2;
     this.eng.forEach((o) => o.frequency.setTargetAtTime(f, t, 0.08));
     this.engFilt.frequency.setTargetAtTime(300 + speed * 22, t, 0.1);

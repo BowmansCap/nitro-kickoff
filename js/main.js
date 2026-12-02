@@ -28,7 +28,7 @@ const S = {
 const REC_MAX = 60 * 7, rec = [];
 let recTick = 0, post = 0;
 const snapCar = (c) => ({ x: c.x, y: c.y, z: c.z, vx: c.vx, vy: c.vy, vz: c.vz, yaw: c.yaw, pitch: c.pitch, flip: c.flip,
-  flipX: c.flipX, flipY: c.flipY, boosting: c.boosting, steerVis: c.steerVis, onGround: c.onGround, team: c.team });
+  flipX: c.flipX, flipY: c.flipY, slide: c.slide, boosting: c.boosting, steerVis: c.steerVis, onGround: c.onGround, team: c.team });
 function record() {
   if (++recTick % 2) return;
   const b = world.ball;
@@ -273,7 +273,8 @@ function frame(now) {
   gfx.camera(me, world.ball, camMode, dt);
   gfx.render();
   gfx.perf(raw);
-  sfx.drive(speed, me.boosting, inMatch);
+  const skid = me.onGround && me.slide > 0.3 ? Math.abs(me.vx * -Math.cos(me.yaw) + me.vz * Math.sin(me.yaw)) : 0;
+  sfx.drive(speed, me.boosting, inMatch, skid);
 
   if (inMatch) {
     const bb = $('btnBoost'); bb.style.setProperty('--b', me.boost.toFixed(0)); bb.classList.toggle('empty', me.boost <= 0);

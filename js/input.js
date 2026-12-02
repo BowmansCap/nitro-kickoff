@@ -1,7 +1,7 @@
 // Touch stick + buttons, with keyboard as a fallback for testing on a computer.
 export class Input {
   constructor() {
-    this.sx = 0; this.sy = 0; this.boost = false; this.jump = false;
+    this.sx = 0; this.sy = 0; this.boost = false; this.jump = false; this.slide = false;
     this.keys = {};
     const zone = document.getElementById('stickZone'), base = document.getElementById('stick'), knob = document.getElementById('knob');
     const R = 52; let id = null, ox = 0, oy = 0;
@@ -33,10 +33,11 @@ export class Input {
     };
     hold(document.getElementById('btnBoost'), 'boost');
     hold(document.getElementById('btnJump'), 'jump');
+    hold(document.getElementById('btnSlide'), 'slide');
 
     addEventListener('keydown', (e) => { this.keys[e.code] = true; if (e.code === 'Space') e.preventDefault(); });
     addEventListener('keyup', (e) => { this.keys[e.code] = false; });
-    addEventListener('blur', () => { this.keys = {}; this.boost = this.jump = false; });
+    addEventListener('blur', () => { this.keys = {}; this.boost = this.jump = this.slide = false; });
     addEventListener('contextmenu', (e) => e.preventDefault());
     this.out = { steer: 0, throttle: 0, boost: false, jump: false, pitch: 0, dodgeX: 0, dodgeY: 0 };
   }
@@ -66,6 +67,7 @@ export class Input {
     o.steer = Math.max(-1, Math.min(1, steer)); o.throttle = thr;
     o.boost = this.boost || !!k.ShiftLeft || !!k.ShiftRight;
     o.jump = this.jump || !!k.Space;
+    o.slide = this.slide || !!k.KeyE || !!k.ControlLeft;
     return o;
   }
 }

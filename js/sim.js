@@ -24,7 +24,7 @@ function mkCar(team) {
   return {
     team, x: 0, y: CAR.groundY, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0,
     onGround: true, boost: 50, boosting: false, canAirJump: false, jumpHeld: false,
-    flip: 0, flipX: 0, flipY: 1, pitch: 0, steerVis: 0, speedScale: 1,
+    flip: 0, flipX: 0, flipY: 1, pitch: 0, slide: 0, steerVis: 0, speedScale: 1,
   };
 }
 
@@ -46,7 +46,7 @@ export function kickoff(w) {
     c.x = 0; c.y = CAR.groundY; c.z = i === 0 ? -26 : 26;
     c.vx = c.vy = c.vz = 0; c.yaw = i === 0 ? 0 : Math.PI;
     c.onGround = true; c.boost = 50; c.boosting = false; c.canAirJump = false;
-    c.flip = 0; c.jumpHeld = false; c.pitch = 0;
+    c.flip = 0; c.jumpHeld = false; c.pitch = 0; c.slide = 0;
   });
   for (const p of w.pads) p.t = 0;
 }
@@ -119,6 +119,9 @@ function stepCar(c, inp, dt, ev) {
 
   let fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
   c.onGround = c.y <= CAR.groundY + 1e-3 && c.vy <= 0.01;
+  // Powerslide: 0 = full grip, 1 = sliding. Eases in fast and out a little slower.
+  const wantSlide = inp.slide && c.onGround ? 1 : 0;
+  c.slide += (wantSlide - c.slide) * Math.min(1, dt * (wantSlide ? 14 : 5));
 
   if (inp.jump && !c.jumpHeld) {
     if (c.onGround) {
@@ -156,12 +159,18 @@ function stepCar(c, inp, dt, ev) {
     if (boosting) vf = Math.min(CAR.boostSpeed, Math.max(vf, 0) + CAR.boostAccel * dt);
     const cap = boosting ? CAR.boostSpeed : Math.max(max * Math.max(thr, 0), 0);
     if (!boosting && vf > cap + 0.5) vf = Math.max(cap, vf - 22 * dt);
-    vr *= Math.exp(-9 * dt);
+    const sl = c.slide;
+    vr *= Math.exp(-lerp(9, 0.9, sl) * dt);
     const sp = Math.abs(vf);
-    const turn = lerp(3.1, 1.75, clamp(sp / CAR.boostSpeed, 0, 1)) * clamp(sp / 5, 0, 1);
+    const tot = Math.hypot(vf, vr);
+    const turn = lerp(lerp(3.1, 1.75, clamp(sp / CAR.boostSpeed, 0, 1)) * clamp(sp / 5, 0, 1), 4.0 * clamp(tot / 5, 0, 1), sl);
     c.yaw -= steer * turn * dt * (vf >= 0 ? 1 : -1);
+    const ox = fx, oz = fz;
     fx = Math.sin(c.yaw); fz = Math.cos(c.yaw);
-    c.vx = fx * vf + -fz * vr; c.vz = fz * vf + fx * vr;
+    // With grip the car goes where the nose points; sliding, it keeps going the way it was.
+    const gx = fx * vf + -fz * vr, gz = fz * vf + fx * vr;
+    const kx = ox * vf + -oz * vr, kz = oz * vf + ox * vr;
+    c.vx = lerp(gx, kx, sl); c.vz = lerp(gz, kz, sl);
     c.vy = 0; c.y = CAR.groundY;
     c.pitch *= Math.exp(-16 * dt);            // wheels down: level out
   } else {
