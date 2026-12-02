@@ -6,6 +6,11 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+// AI-made car bodies (FLUX picture -> TRELLIS 3D model). yaw turns the model so its nose points along +z.
+// A car without an entry here, or whose file fails to load, keeps the hand-built body.
+const CAR_MODELS = [{ url: 'assets/car_teal.glb', yaw: 0 }, null];
 import { A, CAR, PADS } from './sim.js';
 
 export const TEAM = [0x19e3c2, 0xff3d8b];
@@ -162,7 +167,7 @@ function buildCar(color) {
     const f = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({ color: 0xffb060, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
     f.position.set(sx, 0.6, -1.9); f.visible = false; model.add(f); flames.push(f);
   }
-  return { group, tilt, wheels, flames, under, pitch: 0, roll: 0 };
+  return { group, tilt, model, wheels, flames, under, pitch: 0, roll: 0 };
 }
 
 let _glow;
@@ -311,7 +316,11 @@ export class Gfx {
     this.buildBall();
     this.cars = [buildCar(TEAM[0]), buildCar(TEAM[1])];
     this.cars.forEach((c) => scene.add(c.group));
+    this.cars.forEach((c, i) => CAR_MODELS[i] && this.loadCarModel(c, CAR_MODELS[i]));
     this.fx = new Particles(scene);
+    this.wave = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 64), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.wave.visible = false; scene.add(this.wave); this.waveT = 9;
+    this.replayCam = new THREE.Vector3(24, 9, 28);
     this.buildPost();
     this.resize();
   }
@@ -455,6 +464,32 @@ export class Gfx {
     this.ballMark.rotation.x = -Math.PI / 2; this.ballMark.position.y = 0.07; this.scene.add(this.ballMark);
   }
 
+  // Swap the hand-built body for a loaded model, scaled to the same length and sat on the ground.
+  loadCarModel(car, def) {
+    new GLTFLoader().load(def.url, (gltf) => {
+      const obj = gltf.scene;
+      obj.rotation.y = def.yaw || 0;
+      const holder = new THREE.Group(); holder.add(obj);
+      let box = new THREE.Box3().setFromObject(holder);
+      const size = box.getSize(new THREE.Vector3());
+      holder.scale.setScalar((CAR.hz * 2 + 0.3) / size.z);
+      box = new THREE.Box3().setFromObject(holder);
+      const c = box.getCenter(new THREE.Vector3());
+      holder.position.set(-c.x, -box.min.y, -c.z);
+      const maxA = this.renderer.capabilities.getMaxAnisotropy();
+      obj.traverse((m) => {
+        if (!m.isMesh) return;
+        m.castShadow = true;
+        const mat = m.material;
+        mat.metalness = 0.25; mat.roughness = 0.38; mat.envMapIntensity = 0.9;
+        if (mat.map) mat.map.anisotropy = maxA;
+      });
+      for (const ch of car.model.children) if (ch !== car.under && !car.flames.includes(ch)) ch.visible = false;
+      car.wheels = [];
+      car.model.add(holder);
+    }, undefined, () => console.warn('Car model not loaded, keeping the built-in car:', def.url));
+  }
+
   buildPost() {
     try {
       const r = this.renderer;
@@ -478,6 +513,15 @@ export class Gfx {
   }
 
   wallHit(x, y, z) { this.hit.set(x, y, z, 0); }
+
+  // Expanding ring of light, used for the goal blast.
+  shockwave(x, y, z, color) {
+    this.wave.position.set(x, Math.max(y, 0.3), z); this.wave.rotation.x = -Math.PI / 2;
+    this.wave.material.color.set(color); this.waveT = 0; this.wave.visible = true;
+  }
+
+  // Where the replay camera stands: beside the goal that was scored in.
+  setReplayCam(goalSign, side) { this.replayCam.set(side * 23, 8.5, goalSign * 27); this.camPos.copy(this.replayCam); }
 
   stats() {
     const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
@@ -541,18 +585,13 @@ export class Gfx {
     }
     w.cars.forEach((c, i) => {
       const m = this.cars[i];
-      m.group.position.set(c.x, c.y, c.z); m.group.rotation.y = c.yaw;
+      m.group.position.set(c.x, c.y, c.z); m.group.rotation.set(-(c.pitch || 0), c.yaw, 0, 'YXZ');
       const sp = Math.hypot(c.vx, c.vz), fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
       const vf = c.vx * fx + c.vz * fz;
-      let pitch = 0;
-      if (c.flip > 0) pitch = (1 - c.flip / 0.45) * Math.PI * 2;
-      else if (!c.onGround) pitch = THREE.MathUtils.clamp(-c.vy * 0.02, -0.35, 0.35);
-      else if (c.boosting) pitch = -0.05;
-      m.pitch = c.flip > 0 ? pitch : m.pitch + (pitch - m.pitch) * Math.min(1, dt * 10);
-      if (c.flip <= 0 && Math.abs(m.pitch) > 3) m.pitch = 0;
+      const fp = c.flip > 0 ? (1 - c.flip / 0.45) * Math.PI * 2 : 0;
       m.roll += (c.steerVis * Math.min(1, sp / 20) * 0.12 - m.roll) * Math.min(1, dt * 8);
-      m.tilt.rotation.set(m.pitch, 0, m.roll);
-      for (let k = 0; k < 4; k++) {
+      m.tilt.rotation.set(fp * (c.flipY === undefined ? 1 : c.flipY) + (c.onGround && c.boosting ? -0.05 : 0), 0, m.roll - fp * (c.flipX || 0));
+      for (let k = 0; k < m.wheels.length; k++) {
         m.wheels[k].rotation.x += (vf / 0.44) * dt;
         if (k < 2) m.wheels[k].rotation.y = -c.steerVis * 0.4;
       }
@@ -564,8 +603,9 @@ export class Gfx {
       if (c.boosting) {
         const col = i === 0 ? [0.3, 1, 0.9] : [1, 0.35, 0.6];
         for (const sx of [-0.5, 0.5]) {
-          const px = c.x - fx * 2.4 + -fz * sx, pz = c.z - fz * 2.4 + fx * sx;
-          this.fx.emit(px, c.y - 0.1, pz, c.vx * 0.3 - fx * 6 + (Math.random() - 0.5) * 3, Math.random() * 2, c.vz * 0.3 - fz * 6 + (Math.random() - 0.5) * 3,
+          const cp = Math.cos(c.pitch || 0), spi = Math.sin(c.pitch || 0);
+          const px = c.x - fx * cp * 2.4 + -fz * sx, pz = c.z - fz * cp * 2.4 + fx * sx;
+          this.fx.emit(px, c.y - 0.1 - spi * 2.4, pz, c.vx * 0.3 - fx * 6 + (Math.random() - 0.5) * 3, Math.random() * 2, c.vz * 0.3 - fz * 6 + (Math.random() - 0.5) * 3,
             0.3, 0.8, col[0] * 0.55, col[1] * 0.55, col[2] * 0.55, 0);
         }
       }
@@ -577,6 +617,11 @@ export class Gfx {
       if (v.orb) { v.orb.visible = on; v.orb.rotation.y += dt * 2; v.orb.position.y = 1.7 + Math.sin(this.time * 2 + i) * 0.25; }
     });
     this.fx.update(dt);
+    if (this.waveT < 1.2) {
+      this.waveT += dt; const k = this.waveT / 1.2;
+      this.wave.scale.setScalar(2 + k * 46); this.wave.material.opacity = Math.max(0, 1 - k) * 0.9;
+      if (k >= 1) this.wave.visible = false;
+    }
     this.wallMat.uniforms.uTime.value = this.time; this.sky.material.uniforms.uTime.value = this.time;
     this.hit.w += dt;
     if (!b.dead) this.wallMat.uniforms.uBall.value.set(b.x, b.y, b.z); else this.wallMat.uniforms.uBall.value.set(0, -200, 0);
@@ -590,6 +635,12 @@ export class Gfx {
       const a = this.time * 0.12;
       px = Math.sin(a) * 62; pz = Math.cos(a) * 82; py = 30;
       lx = ball.dead ? 0 : ball.x * 0.4; ly = 2; lz = ball.dead ? 0 : ball.z * 0.4;
+    } else if (mode === 'replay') {
+      px = this.replayCam.x; py = this.replayCam.y; pz = this.replayCam.z;
+      if (ball.dead) { lx = this.camLook.x; ly = this.camLook.y; lz = this.camLook.z; }
+      else { lx = ball.x; ly = ball.y; lz = ball.z; }
+      const dd = Math.hypot(lx - px, ly - py, lz - pz);
+      fovT = Math.max(24, Math.min(58, 1500 / (dd * dd) + 26));   // zoom in on far action
     } else {
       const ballMode = mode === 'ball' && !ball.dead;
       const yawT = ballMode ? Math.atan2(ball.x - car.x, ball.z - car.z) : car.yaw;
@@ -598,12 +649,12 @@ export class Gfx {
       px = car.x - fx * 9.5; pz = car.z - fz * 9.5; py = car.y + 3.9;
       if (ballMode) {
         lx = car.x * 0.5 + ball.x * 0.5; lz = car.z * 0.5 + ball.z * 0.5; ly = car.y * 0.5 + ball.y * 0.5 + 1.2;
-      } else { lx = car.x + fx * 9; lz = car.z + fz * 9; ly = car.y + 1.4; }
+      } else { lx = car.x + fx * 9; lz = car.z + fz * 9; ly = car.y + 1.4 + Math.sin(car.pitch || 0) * 7; }
       px = Math.max(-HW + 0.8, Math.min(HW - 0.8, px));
       pz = Math.max(-HL - A.GD + 0.8, Math.min(HL + A.GD - 0.8, pz));
       fovT = this.baseFov + Math.min(14, Math.max(0, Math.hypot(car.vx, car.vz) - 26) * 0.9);
     }
-    const k = mode === 'orbit' ? 1 - Math.exp(-2 * dt) : 1 - Math.exp(-14 * dt);
+    const k = mode === 'orbit' ? 1 - Math.exp(-2 * dt) : mode === 'replay' ? 1 - Math.exp(-7 * dt) : 1 - Math.exp(-14 * dt);
     this.camPos.x += (px - this.camPos.x) * k; this.camPos.y += (py - this.camPos.y) * k; this.camPos.z += (pz - this.camPos.z) * k;
     this.camLook.x += (lx - this.camLook.x) * k; this.camLook.y += (ly - this.camLook.y) * k; this.camLook.z += (lz - this.camLook.z) * k;
     cam.position.copy(this.camPos);

@@ -4,7 +4,7 @@ import { A } from './sim.js';
 export const LEVELS = {
   easy: { speed: 0.82, react: 0.3, noise: 8, boost: false, jump: true },
   medium: { speed: 0.92, react: 0.16, noise: 3, boost: true, jump: true },
-  hard: { speed: 1.0, react: 0.07, noise: 0.8, boost: true, jump: true },
+  hard: { speed: 1.0, react: 0.07, noise: 0.8, boost: true, jump: true, aerial: true },
 };
 
 const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
@@ -12,7 +12,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
 export function makeAI(level) {
   return { lvl: LEVELS[level] || LEVELS.medium, t: 0, tx: 0, tz: 0, nx: 0, stuck: 0, rev: 0, drive: false,
-    out: { steer: 0, throttle: 0, boost: false, jump: false } };
+    out: { steer: 0, throttle: 0, boost: false, jump: false, pitch: 0 } };
 }
 
 export function aiThink(ai, me, ball, dt) {
@@ -59,6 +59,17 @@ export function aiThink(ai, me, ball, dt) {
   out.throttle = ae > 0.5 && td < 16 ? (ae > 1.1 ? 0.28 : 0.45) : ae > 1.3 ? 0.6 : 1;
   out.boost = lvl.boost && ae < 0.2 && td > 10 && me.boost > 5;
   out.jump = lvl.jump && me.onGround && dist < 6 && ball.y > 3 && ball.y < 7.5 && ae < 0.5;
+
+  // In the air: point the nose at a high ball and boost to it; otherwise level out for landing.
+  out.pitch = 0;
+  if (!me.onGround) {
+    const chase = lvl.aerial && ball.y > me.y + 1.5 && dist < 24 && ae < 0.6;
+    const want = chase ? Math.atan2(ball.y - me.y, Math.max(dist, 1)) + 0.25 : 0;
+    out.pitch = clamp((want - me.pitch) * 4, -1, 1);
+    if (chase) out.boost = me.boost > 0;
+  } else if (lvl.aerial && ball.y > 6.5 && ball.vy > -8 && dist < 20 && dist > 6 && ae < 0.25 && me.boost > 30) {
+    out.jump = true;
+  }
 
   const speed = Math.hypot(me.vx, me.vz);
   if (ai.rev > 0) {

@@ -111,3 +111,9 @@ h2 { margin: 0; font-size: clamp(30px, 10vh, 56px); font-weight: 900; font-style
 @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
 
 #err { position: fixed; left: 8px; right: 8px; bottom: 8px; z-index: 30; background: #400; color: #fcc; font: 12px monospace; padding: 8px; border-radius: 6px; }
+
+#replayTag { position: fixed; left: 0; right: 0; top: calc(14px + env(safe-area-inset-top)); text-align: center; pointer-events: none; z-index: 4;
+  font-weight: 900; font-style: italic; letter-spacing: .14em; }
+#replayTag b { font-size: 22px; color: #ff4455; text-shadow: 0 0 14px #ff4455; animation: blink 1s steps(2) infinite; }
+#replayTag span { display: block; font-size: 10px; opacity: .7; margin-top: 2px; font-style: normal; }
+@keyframes blink { 50% { opacity: .35; } }

@@ -21,8 +21,50 @@ const S = {
   level: localStorage.getItem('rs_level') || 'medium',
   cam: localStorage.getItem('rs_cam') || 'car',
   quality: localStorage.getItem('rs_gfx') || 'auto',
-  paused: false, lastBeep: 0, bannerT: 0,
+  paused: false, lastBeep: 0, bannerT: 0, fw: 0, fwT: 0, goalTeam: 0, goalZ: 1,
 };
+
+// ---------- replay recorder: the last few seconds of play, 60 pictures a second ----------
+const REC_MAX = 60 * 7, rec = [];
+let recTick = 0, post = 0;
+const snapCar = (c) => ({ x: c.x, y: c.y, z: c.z, vx: c.vx, vy: c.vy, vz: c.vz, yaw: c.yaw, pitch: c.pitch, flip: c.flip,
+  flipX: c.flipX, flipY: c.flipY, boosting: c.boosting, steerVis: c.steerVis, onGround: c.onGround, team: c.team });
+function record() {
+  if (++recTick % 2) return;
+  const b = world.ball;
+  rec.push({ b: { x: b.x, y: b.y, z: b.z, vx: b.vx, vy: b.vy, vz: b.vz, dead: b.dead }, c: [snapCar(world.cars[0]), snapCar(world.cars[1])] });
+  if (rec.length > REC_MAX) rec.shift();
+  if (S.state === 'goal') post++;
+}
+const view = { ball: {}, cars: [{}, {}], pads: world.pads };
+const RP = { clip: null, i: 0, goalAt: 0, fired: false };
+const mix = (a, b, t) => a + (b - a) * t;
+function mixAngle(a, b, t) { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * t; }
+function setView(i) {
+  const n = RP.clip.length - 1, i0 = Math.min(n, Math.floor(i)), i1 = Math.min(n, i0 + 1), t = i - i0;
+  const A0 = RP.clip[i0], A1 = RP.clip[i1];
+  Object.assign(view.ball, A0.b);
+  if (!A0.b.dead && !A1.b.dead) { view.ball.x = mix(A0.b.x, A1.b.x, t); view.ball.y = mix(A0.b.y, A1.b.y, t); view.ball.z = mix(A0.b.z, A1.b.z, t); }
+  for (let k = 0; k < 2; k++) {
+    const a = A0.c[k], b = A1.c[k], v = view.cars[k];
+    Object.assign(v, a);
+    v.x = mix(a.x, b.x, t); v.y = mix(a.y, b.y, t); v.z = mix(a.z, b.z, t);
+    v.yaw = mixAngle(a.yaw, b.yaw, t); v.pitch = mix(a.pitch, b.pitch, t);
+    if (a.flip > 0 && b.flip > 0) v.flip = mix(a.flip, b.flip, t);
+  }
+}
+function startReplay() {
+  const want = 60 * 5 + post;
+  RP.clip = rec.slice(-want); RP.goalAt = RP.clip.length - post; RP.i = 0; RP.fired = false;
+  if (RP.clip.length < 90) return endReplay();
+  S.state = 'replay';
+  gfx.setReplayCam(S.goalZ, world.cars[S.goalTeam].x >= 0 ? -1 : 1);
+  show('replayTag', true); show('hud', false); $('banner').classList.remove('show');
+}
+function endReplay() {
+  show('replayTag', false); show('hud', true);
+  if (S.overtime || S.time <= 0) finish(); else beginKickoff();
+}
 let ai = makeAI(S.level);
 let demo = [makeAI('hard'), makeAI('hard')];
 gfx.setQuality(S.quality);
@@ -68,6 +110,7 @@ tap('btnResume', () => { S.paused = false; show('pause', false); });
 tap('btnQuit', toMenu);
 tap('btnAgain', startMatch);
 tap('btnMenu', toMenu);
+addEventListener('pointerdown', () => { if (S.state === 'replay' && !S.paused && RP.i > 20) endReplay(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && (S.state === 'play' || S.state === 'countdown' || S.state === 'goal')) { S.paused = true; show('pause', true); }
 });
@@ -85,12 +128,12 @@ function startMatch() {
 function beginKickoff() {
   kickoff(world); world.events.length = 0;
   gfx.snapCamera(world.cars[0]);
-  S.state = 'countdown'; S.cd = 3; S.lastBeep = 4; S.acc = 0;
+  S.state = 'countdown'; S.cd = 3; S.lastBeep = 4; S.acc = 0; rec.length = 0; post = 0;
 }
 function toMenu() {
   S.state = 'menu'; S.paused = false; demo = [makeAI('hard'), makeAI('hard')];
   kickoff(world); world.events.length = 0;
-  show('menu', true); show('result', false); show('pause', false); show('hud', false);
+  show('menu', true); show('result', false); show('pause', false); show('hud', false); show('replayTag', false);
   $('banner').classList.remove('show');
 }
 function finish() {
@@ -116,14 +159,24 @@ function events(inMatch) {
       if (e.y > 0.5) gfx.wallHit(e.x, e.y, e.z);
     } else if (e.t === 'wall' || e.t === 'bump') {
       sfx.bounce(e.p * 1.5); gfx.burst(e.x, e.y, e.z, 0xffffff, 10, 8, 0.4, 0.5); gfx.wallHit(e.x, e.y, e.z);
+    } else if (e.t === 'land') {
+      gfx.burst(e.x, e.y, e.z, 0xbfe8ff, 8, 6, 0.35, 0.5); sfx.bounce(e.p * 0.6);
     } else if (e.t === 'jump') { if (e.team === 0 && inMatch) sfx.jump(); }
     else if (e.t === 'pad') { if (e.team === 0 && inMatch) sfx.pad(); }
     else if (e.t === 'goal') {
       gfx.burst(e.x, e.y, e.z, TEAM[e.team], 220, 34, 1.6, 1.4);
       gfx.burst(e.x, e.y, e.z, 0xffffff, 80, 20, 1.0, 1.0);
       gfx.shake = 1; gfx.wallHit(e.x, e.y, e.z);
+      gfx.shockwave(e.x, 0.3, e.z, TEAM[e.team]);
+      // The blast throws both cars back from the goal mouth.
+      for (const c of world.cars) {
+        const dx = c.x - e.x, dz = c.z - e.z, d = Math.hypot(dx, dz) || 1, k = Math.max(0, 1 - d / 38);
+        if (k > 0) { c.vx += (dx / d) * 30 * k; c.vz += (dz / d) * 30 * k; c.vy = 8 + 12 * k; c.canAirJump = false; }
+      }
+      S.goalTeam = e.team; S.goalZ = e.z > 0 ? 1 : -1; S.fw = 7; S.fwT = 0.15;
       if (inMatch) {
-        S.score[e.team]++; S.state = 'goal'; S.goalT = 2.6;
+        post = 0;
+        S.score[e.team]++; S.state = 'goal'; S.goalT = 2.2;
         banner(e.team === 0 ? 'GOAL!' : 'THEY SCORE', css(e.team), 2.4);
         sfx.goal(e.team === 0); hud();
       } else { S.demoReset = 1.5; }
@@ -138,6 +191,7 @@ function simulate(dt, inputs) {
   while (S.acc >= STEP && n++ < 12) {
     if (typeof inputs === 'function') step(world, STEP, inputs()); else step(world, STEP, inputs);
     S.acc -= STEP;
+    record();
   }
 }
 const demoInputs = () => [aiThink(demo[0], world.cars[0], world.ball, STEP), aiThink(demo[1], world.cars[1], world.ball, STEP)];
@@ -152,11 +206,38 @@ function frame(now) {
   const me = world.cars[0];
   let camMode = S.cam;
 
-  if (S.paused) { gfx.camera(me, world.ball, camMode, 0); gfx.render(); sfx.drive(0, false, false); return; }
+  if (S.paused) { gfx.camera(me, world.ball, S.state === 'replay' ? 'replay' : camMode, 0); gfx.render(); sfx.drive(0, false, false); return; }
+
+  // Fireworks over the goal that was scored in.
+  if (S.fw > 0 && (S.fwT -= dt) <= 0) {
+    S.fw--; S.fwT = 0.22;
+    const x = (Math.random() - 0.5) * 34, y = 9 + Math.random() * 8, z = S.goalZ * (A.L / 2 - 4 - Math.random() * 10);
+    gfx.burst(x, y, z, Math.random() < 0.7 ? TEAM[S.goalTeam] : 0xffc23d, 60, 16, 1.3, 1.1);
+    sfx.burst(0.25, 0.12, 1800);
+  }
+
+  if (S.state === 'replay') {
+    // Play the saved clip back; slow motion around the moment the ball goes in.
+    const near = RP.i > RP.goalAt - 55 && RP.i < RP.goalAt + 14;
+    const rate = near ? 0.3 : 1;
+    RP.i += dt * 60 * rate;
+    if (!RP.fired && RP.i >= RP.goalAt) {
+      RP.fired = true; const b = RP.clip[Math.max(0, RP.goalAt - 1)].b;
+      gfx.burst(b.x, b.y, b.z, TEAM[S.goalTeam], 200, 32, 1.5, 1.4); gfx.shockwave(b.x, 0.3, b.z, TEAM[S.goalTeam]);
+      gfx.shake = 0.8; sfx.goal(S.goalTeam === 0);
+    }
+    if (RP.i >= RP.clip.length - 1) { endReplay(); }
+    else {
+      setView(RP.i);
+      gfx.speedFx = 0; gfx.sync(view, dt * rate); gfx.camera(view.cars[0], view.ball, 'replay', dt); gfx.render(); gfx.perf(raw);
+      sfx.drive(0, false, false);
+      return;
+    }
+  }
 
   if (S.state === 'menu') {
     simulate(dt, demoInputs); events(false);
-    if (S.demoReset > 0) { S.demoReset -= dt; if (S.demoReset <= 0) kickoff(world); }
+    if (S.demoReset > 0) { S.demoReset -= dt; if (S.demoReset <= 0) { kickoff(world); S.demoReset = 0; } }
     camMode = 'orbit';
   } else if (S.state === 'countdown') {
     S.cd -= dt;
@@ -177,7 +258,7 @@ function frame(now) {
   } else if (S.state === 'goal') {
     simulate(dt * 0.4, matchInputs); events(true);
     S.goalT -= dt;
-    if (S.goalT <= 0) { if (S.overtime || S.time <= 0) finish(); else beginKickoff(); }
+    if (S.goalT <= 0) startReplay();
   } else if (S.state === 'over') {
     simulate(dt * 0.3, idle); world.events.length = 0;
     camMode = 'orbit';
