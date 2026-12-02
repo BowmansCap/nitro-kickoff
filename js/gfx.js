@@ -10,7 +10,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // AI-made car bodies (FLUX picture -> TRELLIS 3D model). yaw turns the model so its nose points along +z.
 // A car without an entry here, or whose file fails to load, keeps the hand-built body.
-const CAR_MODELS = [{ url: 'assets/car_teal.glb', yaw: 0 }, null];
+// wheels: where the model's wheels sit once it is scaled to car size (z along the car, r radius, x0 inner face).
+const CAR_MODELS = [{ url: 'assets/car_teal.glb', yaw: 0, wheels: { z: [1.19, -1.19], r: 0.56, x0: 0.74 } }, null];
 import { A, CAR, PADS } from './sim.js';
 
 export const TEAM = [0x19e3c2, 0xff3d8b];
@@ -522,7 +523,62 @@ export class Gfx {
       for (const ch of car.model.children) if (ch !== car.under && !car.flames.includes(ch)) ch.visible = false;
       car.wheels = [];
       car.model.add(holder);
+      if (def.wheels) this.splitWheels(car, holder, def.wheels);
     }, undefined, () => console.warn('Car model not loaded, keeping the built-in car:', def.url));
+  }
+
+  // A generated model is one solid piece. Cut its four wheels out into their own meshes so they can spin and steer.
+  splitWheels(car, holder, W) {
+    car.model.updateWorldMatrix(true, true);
+    const inv = car.model.matrixWorld.clone().invert();
+    const meshes = []; holder.traverse((m) => { if (m.isMesh) meshes.push(m); });
+    const spots = []; for (const z of W.z) for (const sx of [-1, 1]) spots.push({ sx, z, y: W.r, tris: [] });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x050507, roughness: 0.9 });
+    for (const mesh of meshes) {
+      const geo = mesh.geometry.toNonIndexed();
+      geo.applyMatrix4(inv.clone().multiply(mesh.matrixWorld));
+      const p = geo.attributes.position, n = p.count / 3, keep = [];
+      spots.forEach((s) => { s.tris = []; });
+      const R = W.r + 0.05;
+      for (let t = 0; t < n; t++) {
+        let hit = null;
+        for (const s of spots) {
+          let all = true;
+          for (let k = 0; k < 3 && all; k++) {
+            const i = t * 3 + k;
+            all = p.getX(i) * s.sx > W.x0 && Math.hypot(p.getY(i) - s.y, p.getZ(i) - s.z) < R;
+          }
+          if (all) { hit = s; break; }
+        }
+        (hit ? hit.tris : keep).push(t);
+      }
+      const take = (tris) => {
+        const out = new THREE.BufferGeometry();
+        for (const name of Object.keys(geo.attributes)) {
+          const a = geo.attributes[name], sz = a.itemSize, arr = new a.array.constructor(tris.length * 3 * sz);
+          tris.forEach((t, j) => arr.set(a.array.subarray(t * 3 * sz, (t + 1) * 3 * sz), j * 3 * sz));
+          out.setAttribute(name, new THREE.BufferAttribute(arr, sz, a.normalized));
+        }
+        return out;
+      };
+      const body = new THREE.Mesh(take(keep), mesh.material); body.castShadow = true;
+      car.model.add(body);
+      for (const s of spots) {
+        if (s.tris.length < 20) continue;
+        const wg = take(s.tris); wg.computeBoundingBox();
+        const b = wg.boundingBox, cy = (b.min.y + b.max.y) / 2, cz = (b.min.z + b.max.z) / 2, cx = s.sx * (W.x0 + 0.02);
+        const rad = Math.max(b.max.y - b.min.y, b.max.z - b.min.z) / 2;
+        wg.translate(-cx, -cy, -cz);
+        const w = new THREE.Group(); w.position.set(cx, cy, cz); w.rotation.order = 'YXZ'; w.userData.r = rad;
+        const wm = new THREE.Mesh(wg, mesh.material); wm.castShadow = true;
+        // dark disc closing the cut face of the wheel, and a fixed dark plug filling the arch behind it
+        const back = new THREE.Mesh(new THREE.CircleGeometry(rad * 0.97, 20), dark); back.rotation.y = -s.sx * Math.PI / 2; back.position.x = s.sx * 0.03;
+        w.add(wm, back); car.model.add(w); car.wheels.push(w);
+        const plug = new THREE.Mesh(new THREE.CylinderGeometry(rad * 1.02, rad * 1.02, 0.5, 20), dark);
+        plug.rotation.z = Math.PI / 2; plug.position.set(s.sx * (W.x0 - 0.27), cy, cz); car.model.add(plug);
+      }
+      mesh.visible = false;
+    }
   }
 
   buildPost() {
@@ -635,7 +691,7 @@ export class Gfx {
       m.roll += (c.steerVis * Math.min(1, sp / 20) * 0.12 - m.roll) * Math.min(1, dt * 8);
       m.tilt.rotation.set(fp * (c.flipY === undefined ? 1 : c.flipY) + (c.onGround && c.boosting ? -0.05 : 0), 0, m.roll - fp * (c.flipX || 0));
       for (let k = 0; k < m.wheels.length; k++) {
-        m.wheels[k].rotation.x += (vf / 0.44) * dt;
+        m.wheels[k].rotation.x += (vf / (m.wheels[k].userData.r || 0.44)) * dt;
         if (k < 2) m.wheels[k].rotation.y = -c.steerVis * 0.4;
       }
       m.under.material.opacity = c.onGround ? 0.45 : 0.15;
